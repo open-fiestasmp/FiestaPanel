@@ -39,6 +39,23 @@ class ScheduledWorldArchiverTests(unittest.TestCase):
         self.assertIn("settings_schema", data)
         self.assertIn("default_settings", data)
 
+    def test_public_manifest_does_not_commit_saved_credentials(self):
+        addon_json_path = ROOT / "addons" / "scheduled_world_archiver" / "addon.json"
+        with open(addon_json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        self.assertNotIn("settings", data)
+        for key in (
+            "github_token",
+            "archive_org_access_key",
+            "archive_org_secret_key",
+            "s3_access_key",
+            "s3_secret_key",
+            "custom_post_auth_header",
+            "discord_webhook_url",
+        ):
+            self.assertFalse(data["default_settings"].get(key), key)
+
     def test_tab_html_contains_critical_elements(self):
         tab_html_path = ROOT / "addons" / "scheduled_world_archiver" / "tab.html"
         self.assertTrue(tab_html_path.exists())
@@ -160,29 +177,32 @@ class ScheduledWorldArchiverTests(unittest.TestCase):
         self.assertIn("Multi-Cloud Publisher", html)
 
     def test_portal_routes_with_login(self):
-        user = portal_app.load_users().get('admin', {})
-        with self.client.session_transaction() as sess:
-            sess["logged_in"] = True
-            sess["user"] = "admin"
-            sess["role"] = "owner"
-            sess["permissions"] = ["all"]
-            sess["csrf_token"] = "test_token"
-            sess["password_version"] = portal_app.session_password_version(user.get("password_hash"))
+        user = {
+            "status": "active",
+            "role": "owner",
+            "permissions": ["all"],
+            "password_hash": "test-password-hash",
+        }
+        with patch.object(portal_app, "load_users", return_value={"admin": user}):
+            with self.client.session_transaction() as sess:
+                sess["logged_in"] = True
+                sess["user"] = "admin"
+                sess["role"] = "owner"
+                sess["permissions"] = ["all"]
+                sess["csrf_token"] = "test_token"
+                sess["password_version"] = portal_app.session_password_version(user["password_hash"])
 
-        # Test view route
-        resp = self.client.get("/api/panel-addons/scheduled_world_archiver/view")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn(b"Scheduled World Archiver", resp.data)
+            resp = self.client.get("/api/panel-addons/scheduled_world_archiver/view")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn(b"Scheduled World Archiver", resp.data)
 
-        # Test action route
-        resp_act = self.client.post(
-            "/api/panel-addons/scheduled_world_archiver/action",
-            headers={"X-CSRF-Token": "test_token"},
-            json={"action": "get_status", "payload": {}}
-        )
-        self.assertEqual(resp_act.status_code, 200)
-        data = resp_act.get_json()
-        self.assertTrue(data.get("success"))
+            resp_act = self.client.post(
+                "/api/panel-addons/scheduled_world_archiver/action",
+                headers={"X-CSRF-Token": "test_token"},
+                json={"action": "get_status", "payload": {}}
+            )
+            self.assertEqual(resp_act.status_code, 200)
+            self.assertTrue(resp_act.get_json().get("success"))
 
     def test_dispatch_cloud_upload_multi_targets(self):
         ctx = MagicMock()
