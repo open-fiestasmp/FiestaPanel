@@ -28,10 +28,13 @@ import zipfile
 import gzip
 from PIL import Image
 from functools import wraps
-from flask import Flask, request, jsonify, render_template, session, redirect, url_for, send_file, send_from_directory, Response, has_request_context
+from flask import Flask, request, jsonify, render_template, session, redirect, url_for, send_file, send_from_directory, Response, has_request_context, abort
 from addon_manager import AddonManager
 from cloud_backups import CloudBackupManager
-from website_news_manager import WebsiteNewsManager
+try:
+    from website_news_manager import WebsiteNewsManager
+except ImportError:
+    WebsiteNewsManager = None
 import autostart
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1424,7 +1427,7 @@ except Exception as e:
     app.logger.warning(f"Error during addon_manager initialization: {e}")
 
 cloud_backup_mgr = CloudBackupManager(DATA_DIR)
-website_news = WebsiteNewsManager()
+website_news = WebsiteNewsManager() if WebsiteNewsManager is not None else None
 
 _last_known_server_running = None
 _last_known_online_players = None
@@ -6238,6 +6241,8 @@ def check_fiesta_dev_auth():
 @app.route("/admin/special/", methods=["GET"])
 @login_required
 def admin_special_studios_page():
+    if not os.path.exists(os.path.join(BASE_DIR, "templates", "admin_studios.html")):
+        return render_template("login.html", error="Special admin portal is not available on this installation.", branding=load_branding()), 404
     curr_perms = session.get("permissions", [])
     curr_role = session.get("role", "")
     if curr_role not in ("owner", "admin", "administrator") and "all" not in curr_perms:
@@ -6260,6 +6265,8 @@ def admin_special_studios_page():
 @app.route("/fiesta-admin/addons", methods=["GET"])
 @login_required
 def admin_addons_publisher_page():
+    if not os.path.exists(os.path.join(BASE_DIR, "templates", "admin_addon_publisher.html")):
+        return render_template("login.html", error="Developer studio is not available on this installation.", branding=load_branding()), 404
     if session.get("role") != "owner" and "all" not in session.get("permissions", []):
         return render_template("login.html", error="Access Denied: Owner privileges required for Developer Studio.", branding=load_branding()), 403
 
@@ -8630,6 +8637,8 @@ def api_action():
 @app.route("/studio/news", methods=["GET"])
 @login_required
 def route_admin_news_studio():
+    if not website_news or not os.path.exists(os.path.join(BASE_DIR, "templates", "admin_news_studio.html")):
+        return render_template("login.html", error="News studio is not available on this installation.", branding=load_branding()), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return render_template("login.html", error="Access Denied: Administrator privileges required for News Studio.", branding=load_branding()), 403
@@ -8637,24 +8646,31 @@ def route_admin_news_studio():
 
 @app.route("/assets/<path:filename>")
 def route_website_assets(filename):
+    if not website_news:
+        abort(404)
     website_assets_dir = os.path.join(website_news.repo_dir, "assets")
     return send_from_directory(website_assets_dir, filename)
 
 @app.route("/server-icon.webp")
 def route_server_icon_webp():
-    icon_path = os.path.join(website_news.repo_dir, "server-icon.webp")
-    if os.path.isfile(icon_path):
-        return send_file(icon_path, mimetype="image/webp")
+    if website_news:
+        icon_path = os.path.join(website_news.repo_dir, "server-icon.webp")
+        if os.path.isfile(icon_path):
+            return send_file(icon_path, mimetype="image/webp")
     return send_from_directory(os.path.join(BASE_DIR, "static"), "favicon.ico")
 
 @app.route("/api/news/articles", methods=["GET"])
 @login_required
 def api_news_list_articles():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     return jsonify({"success": True, "articles": website_news.list_articles()})
 
 @app.route("/api/news/articles", methods=["POST"])
 @login_required
 def api_news_save_article():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return jsonify({"success": False, "error": "Permission denied"}), 403
@@ -8665,6 +8681,8 @@ def api_news_save_article():
 @app.route("/api/news/articles/<slug>", methods=["GET"])
 @login_required
 def api_news_get_article(slug):
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     art = website_news.get_article(slug)
     if not art:
         return jsonify({"success": False, "error": f"Article '{slug}' not found"}), 404
@@ -8673,6 +8691,8 @@ def api_news_get_article(slug):
 @app.route("/api/news/articles/<slug>", methods=["DELETE"])
 @login_required
 def api_news_delete_article(slug):
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return jsonify({"success": False, "error": "Permission denied"}), 403
@@ -8683,11 +8703,15 @@ def api_news_delete_article(slug):
 @app.route("/api/news/media", methods=["GET"])
 @login_required
 def api_news_list_media():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     return jsonify({"success": True, "media": website_news.list_media()})
 
 @app.route("/api/news/upload-media", methods=["POST"])
 @login_required
 def api_news_upload_media():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return jsonify({"success": False, "error": "Permission denied"}), 403
@@ -8700,6 +8724,8 @@ def api_news_upload_media():
 @app.route("/api/news/build", methods=["POST"])
 @login_required
 def api_news_build():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return jsonify({"success": False, "error": "Permission denied"}), 403
@@ -8709,6 +8735,8 @@ def api_news_build():
 @app.route("/api/news/publish", methods=["POST"])
 @login_required
 def api_news_publish():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return jsonify({"success": False, "error": "Permission denied"}), 403
@@ -8720,6 +8748,8 @@ def api_news_publish():
 @app.route("/api/news/deploy-neocities", methods=["POST"])
 @login_required
 def api_news_deploy_neocities():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     curr_perms = session.get("permissions", [])
     if session.get("role") not in ("owner", "admin", "administrator") and "all" not in curr_perms and "announcements" not in curr_perms:
         return jsonify({"success": False, "error": "Permission denied"}), 403
@@ -8729,6 +8759,8 @@ def api_news_deploy_neocities():
 @app.route("/api/news/status", methods=["GET"])
 @login_required
 def api_news_status():
+    if not website_news:
+        return jsonify({"success": False, "error": "News module not available on this installation."}), 404
     return jsonify(website_news.get_status())
 
 @app.route("/install.sh")

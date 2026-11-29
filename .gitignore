@@ -20,3 +20,13 @@ static/mcassets/*.png
 static/mcassets/catalog.json
 static/mcassets/descriptions.json
 
+# FiestaSMP Team internal admin tools (kept only on official admin server instance)
+website_news_manager.py
+templates/admin_news_studio.html
+templates/admin_addon_publisher.html
+templates/admin_studios.html
+tests/test_website_news_studio.py
+tests/test_admin_addons_publisher.py
+tests/test_special_admin_page.py
+
+
