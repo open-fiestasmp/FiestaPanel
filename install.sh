@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # FiestaPanel - Turnkey Minecraft Server Management Suite Installer
-# Version: 2.1.0
+# Version: 2.2.0
 # License: MIT
 # Description: Automated one-line installer for Linux & macOS servers
 # ==============================================================================
@@ -224,6 +224,20 @@ config = {'admin_user': 'admin', 'server_dir': os.environ['FIESTA_SETUP_MC_DIR']
 with open(sys.argv[1], 'x', encoding='utf-8') as f:
     json.dump(config, f, indent=2)
 PYCONFIG
+else
+    # Ensure existing configuration binds to 0.0.0.0 so panel is accessible via local public IP
+    "$TARGET_INSTALL_DIR/venv/bin/python3" - "$TARGET_INSTALL_DIR/config.json" <<'PYUPDATE'
+import json, sys
+try:
+    with open(sys.argv[1], 'r', encoding='utf-8') as f:
+        cfg = json.load(f)
+    if isinstance(cfg, dict) and cfg.get('host') != '0.0.0.0':
+        cfg['host'] = '0.0.0.0'
+        with open(sys.argv[1], 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, indent=2)
+except Exception:
+    pass
+PYUPDATE
 fi
 
 # Ensure default branding with initial server domain
@@ -269,6 +283,7 @@ After=network.target
 Type=simple
 User=root
 WorkingDirectory=$TARGET_INSTALL_DIR
+Environment="GATEWAY_HOST=0.0.0.0"
 Environment="GATEWAY_PORT=$FINAL_PORT"
 Environment="GATEWAY_SERVER_DIR=$FINAL_MC_DIR"
 ExecStart=$TARGET_INSTALL_DIR/venv/bin/python3 $TARGET_INSTALL_DIR/app.py
@@ -290,6 +305,17 @@ EOF
         systemctl restart fiesta-portal.service || true
     else
         systemctl restart fiestapanel.service || true
+    fi
+
+    # Ensure firewall allows access on web port from local public IP & LAN
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qw "active"; then
+        echo -e "${COLOR_CYAN}Configuring UFW to allow port ${FINAL_PORT}/tcp for network & public IP access...${COLOR_RESET}"
+        ufw allow "${FINAL_PORT}/tcp" comment "FiestaPanel Web Portal" >/dev/null 2>&1 || true
+    fi
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        echo -e "${COLOR_CYAN}Configuring firewalld to allow port ${FINAL_PORT}/tcp for network & public IP access...${COLOR_RESET}"
+        firewall-cmd --add-port="${FINAL_PORT}/tcp" --permanent >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
     fi
 elif [ "$IS_DARWIN" = true ]; then
     echo -e "${COLOR_CYAN}[6/6] Configuring macOS launchd auto-start (LaunchAgent)...${COLOR_RESET}"

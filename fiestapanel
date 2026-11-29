@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # FiestaPanel Cross-Platform CLI Management Wrapper (fiestapanel)
-# Version: 2.1.0
+# Version: 2.2.0
 # Description: Cross-platform command-line control interface for FiestaPanel
 # ==============================================================================
 

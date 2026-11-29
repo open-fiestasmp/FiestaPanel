@@ -897,7 +897,7 @@
         Please enter administrator credentials to access the console:
       </div>
 
-      <div id="error-message" class="error-alert"></div>
+      <div id="error-message" class="error-alert"{% if error %} style="display:block;"{% endif %}>{{ error if error else '' }}</div>
 
       <form id="login-form">
         <!-- Username Field with Icon Badge -->

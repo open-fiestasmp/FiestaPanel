@@ -182,7 +182,7 @@ fiestapanel autostart enable # Configure auto-start on system boot / logon
 fiestapanel set-port 8080 # Update HTTP listener port
 fiestapanel set-mc-path   # Switch managed Minecraft server path
 fiestapanel info          # Print configuration overview
-fiestapanel version       # FiestaPanel Software Suite v2.1.0
+fiestapanel version       # FiestaPanel Software Suite v2.2.0
 ```
 
 *(Note: `panelctl` is retained as an alias for backwards compatibility)*

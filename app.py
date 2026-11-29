@@ -115,7 +115,7 @@ def load_server_config():
         "server_dir": def_server_dir,
         "service_name": def_svc,
         "screen_session": def_svc,
-        "host": "0.0.0.0" if is_docker else "127.0.0.1",
+        "host": "0.0.0.0",
         "port": 8080,
         "autostart": True,
         "backup_dir": def_backup_dir,
@@ -6229,6 +6229,33 @@ def check_fiesta_dev_auth():
         return True
     return False
 
+# ── Special Admin-Locked Studio Console ────────────────────────────────
+@app.route("/admin", methods=["GET"])
+@app.route("/admin/", methods=["GET"])
+@app.route("/admin/studios", methods=["GET"])
+@app.route("/admin/studios/", methods=["GET"])
+@app.route("/admin/special", methods=["GET"])
+@app.route("/admin/special/", methods=["GET"])
+@login_required
+def admin_special_studios_page():
+    curr_perms = session.get("permissions", [])
+    curr_role = session.get("role", "")
+    if curr_role not in ("owner", "admin", "administrator") and "all" not in curr_perms:
+        return render_template(
+            "login.html",
+            error="Access Denied: Administrator privileges required for Special Admin Page.",
+            branding=load_branding()
+        ), 403
+
+    return render_template(
+        "admin_studios.html",
+        branding=load_branding(),
+        user=session.get("user", "admin"),
+        role=curr_role,
+        csrf_token=session.get("csrf_token", "")
+    )
+
+
 @app.route("/admin/addons-publisher", methods=["GET"])
 @app.route("/fiesta-admin/addons", methods=["GET"])
 @login_required
@@ -8726,6 +8753,6 @@ def route_install_bat():
     return "@echo off\r\necho FiestaPanel: install.bat not found\r\nexit /b 1", 404, {"Content-Type": "text/plain"}
 
 if __name__ == "__main__":
-    h = SERVER_CONFIG.get("host", "127.0.0.1")
+    h = SERVER_CONFIG.get("host", "0.0.0.0")
     p = SERVER_CONFIG.get("port", 8080)
     app.run(host=h, port=p, debug=False)

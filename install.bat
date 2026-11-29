@@ -59,7 +59,8 @@ if not exist "branding.json" (
     venv\Scripts\python.exe -c "import json; b={'brand_name':'FIESTA-LINK','tagline':'The Reliable Choice','model_number':'Model No. FS-GATEWAY-PRO','browser_title':'FiestaPanel | Console','footer_text':'Made by Fiesta and its developers, Mockup UI of Legacy TP-Link Portal','server_desc':'Gateway Console','header_icon':'tplink','header_icon_custom':'','server_domain':'localhost'}; f=open('branding.json','w',encoding='utf-8'); json.dump(b,f,indent=2); f.close()"
 )
 
-echo [4/4] Creating desktop / quick launcher...
+echo [4/4] Creating desktop / quick launcher and firewall rules...
+netsh advfirewall firewall add rule name="FiestaPanel Web Portal" dir=in action=allow protocol=TCP localport=%PORT% >nul 2>nul
 echo @echo off > "%~dp0run_fiestapanel.bat"
 echo cd /d "%%~dp0" >> "%~dp0run_fiestapanel.bat"
 echo start http://localhost:%PORT% >> "%~dp0run_fiestapanel.bat"

@@ -161,7 +161,11 @@ def cmd_start():
         f.write(str(proc.pid))
     print(f"FiestaPanel daemon started in background (PID: {proc.pid}).")
     cfg = load_config()
-    print(f"Access panel at: http://localhost:{cfg.get('port', 8080)}")
+    p = cfg.get('port', 8080)
+    h = cfg.get('host', '0.0.0.0')
+    print(f"Access panel locally: http://localhost:{p}")
+    if h == "0.0.0.0":
+        print(f"Access panel via network/public IP: http://<server-ip>:{p}")
 
 def cmd_stop():
     running, details = is_panel_running()
@@ -287,6 +291,17 @@ def cmd_set_port(port_str, prog_name="fiestapanel"):
     print(f"HTTP Port updated to: {p}")
     print(f"Please restart FiestaPanel for changes to take effect: {prog_name} restart")
 
+def cmd_set_host(host_str, prog_name="fiestapanel"):
+    h = host_str.strip()
+    if not h:
+        print("Invalid host. Specify 0.0.0.0, 127.0.0.1, or a specific IP.")
+        return
+    cfg = load_config()
+    cfg["host"] = h
+    save_config(cfg)
+    print(f"Bind host updated to: {h}")
+    print(f"Please restart FiestaPanel for changes to take effect: {prog_name} restart")
+
 def cmd_set_mc_path(mc_dir, prog_name="fiestapanel"):
     abs_path = os.path.abspath(mc_dir)
     os.makedirs(abs_path, exist_ok=True)
@@ -374,6 +389,7 @@ def main():
         print("  logs                View recent panel logs")
         print("  reset-admin         Generate new admin password")
         print("  set-port <port>     Change panel HTTP port")
+        print("  set-host <host>     Change panel bind host (e.g. 0.0.0.0)")
         print("  set-mc-path <path>  Change Minecraft server directory")
         print("  autostart [cmd]     Manage auto-start on boot (enable|disable|status)")
         print("  info                Display system and runtime details")
@@ -398,6 +414,11 @@ def main():
             print(f"Error: Port required. e.g. {prog_name} set-port 8080")
             sys.exit(1)
         cmd_set_port(sys.argv[2], prog_name=prog_name)
+    elif cmd == "set-host":
+        if len(sys.argv) < 3:
+            print(f"Error: Host required. e.g. {prog_name} set-host 0.0.0.0")
+            sys.exit(1)
+        cmd_set_host(sys.argv[2], prog_name=prog_name)
     elif cmd == "set-mc-path":
         if len(sys.argv) < 3:
             print(f"Error: Path required. e.g. {prog_name} set-mc-path /opt/minecraft")
@@ -408,7 +429,7 @@ def main():
     elif cmd == "info":
         cmd_info()
     elif cmd == "version":
-        print("FiestaPanel Software Suite v2.1.0")
+        print("FiestaPanel Software Suite v2.2.0")
     else:
         print(f"Unknown command: {cmd}. Run '{prog_name} help' for available commands.")
 
