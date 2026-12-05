@@ -5711,6 +5711,10 @@
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
+              <label style="display: flex; align-items: center; gap: 5px; font-size: 11px; cursor: pointer; user-select: none; color: var(--text-main);">
+                <input type="checkbox" id="chk-dont-show-panel-update-again">
+                <span>Don't show again</span>
+              </label>
               <button type="button" class="btn-satin-green" style="height: 23px; padding: 0 10px; font-size: 10.5px; cursor: pointer;" onclick="selectNavView('sys-update')">
                 [ Review &amp; Update ]
               </button>
@@ -8626,6 +8630,15 @@
                     [ Check for Updates ]
                   </button>
                   <span id="panel-check-status-msg" style="margin-left: 10px; font-size: 11px;"></span>
+                </td>
+              </tr>
+              <tr>
+                <td class="label-col">Update Notifications:</td>
+                <td class="val-col">
+                  <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; cursor: pointer; user-select: none;">
+                    <input type="checkbox" id="chk-panel-notify-dashboard" onchange="togglePanelUpdateNotifications(this.checked)">
+                    <span>Show FiestaPanel update reminder banner on dashboard</span>
+                  </label>
                 </td>
               </tr>
             </table>
@@ -20158,10 +20171,22 @@ def on_action(ctx, action_name, payload):
     }
 
     // ── FiestaPanel In-Place System Update (Admin Only) ────────
+    const PANEL_UPDATE_HIDE_KEY = 'fiesta_hide_panel_update_reminder';
     let panelUpdateData = null;
     let isPanelUpdating = false;
+    let panelUpdateBannerDismissed = false;
+
+    function isPanelUpdateBannerHidden() {
+      return localStorage.getItem(PANEL_UPDATE_HIDE_KEY) === 'true';
+    }
+
+    function syncPanelUpdateNotificationCheckbox() {
+      const notifyChk = document.getElementById('chk-panel-notify-dashboard');
+      if (notifyChk) notifyChk.checked = !isPanelUpdateBannerHidden();
+    }
 
     async function loadPanelUpdateView() {
+      syncPanelUpdateNotificationCheckbox();
       if (!panelUpdateData) {
         await checkPanelUpdate(false);
       } else {
@@ -20170,11 +20195,39 @@ def on_action(ctx, action_name, payload):
     }
 
     function dismissPanelUpdateBanner() {
+      const chk = document.getElementById('chk-dont-show-panel-update-again');
+      if (chk && chk.checked) {
+        localStorage.setItem(PANEL_UPDATE_HIDE_KEY, 'true');
+        showBannerAlert('FiestaPanel update reminders disabled. You can re-enable this in FiestaPanel Update settings.');
+      }
+      panelUpdateBannerDismissed = true;
       const b = document.getElementById('tp-panel-update-banner');
       if (b) b.style.display = 'none';
+      syncPanelUpdateNotificationCheckbox();
+    }
+
+    function togglePanelUpdateNotifications(enabled) {
+      if (enabled) {
+        localStorage.removeItem(PANEL_UPDATE_HIDE_KEY);
+        panelUpdateBannerDismissed = false;
+        const dontShowChk = document.getElementById('chk-dont-show-panel-update-again');
+        if (dontShowChk) dontShowChk.checked = false;
+        showBannerAlert('FiestaPanel update reminders enabled on dashboard.');
+        if (panelUpdateData) {
+          renderPanelUpdateUI(panelUpdateData);
+        } else {
+          checkPanelUpdate(false);
+        }
+      } else {
+        localStorage.setItem(PANEL_UPDATE_HIDE_KEY, 'true');
+        showBannerAlert('FiestaPanel update reminders disabled.');
+        const b = document.getElementById('tp-panel-update-banner');
+        if (b) b.style.display = 'none';
+      }
     }
 
     async function checkPanelUpdate(forceRemote = true) {
+      syncPanelUpdateNotificationCheckbox();
       const btn = document.getElementById('btn-panel-check-update');
       const msg = document.getElementById('panel-check-status-msg');
       if (btn) btn.disabled = true;
@@ -20235,6 +20288,9 @@ def on_action(ctx, action_name, payload):
       const upToDateBox = document.getElementById('panel-up-to-date-box');
       const updateAvailBox = document.getElementById('panel-update-available-box');
 
+      syncPanelUpdateNotificationCheckbox();
+      const hidePanelUpdates = isPanelUpdateBannerHidden();
+
       if (data.update_available) {
         if (pill) {
           pill.textContent = `● ${data.commits_behind} New Commit(s)`;
@@ -20247,9 +20303,13 @@ def on_action(ctx, action_name, payload):
           navPill.textContent = `● ${data.commits_behind} NEW`;
         }
         if (banner) {
-          banner.style.display = 'block';
-          if (bannerMsg) {
-            bannerMsg.textContent = `${data.commits_behind} new update(s) available on origin/main (${data.latest_commit}: ${data.latest_commit_msg || ''})`;
+          if (!hidePanelUpdates && !panelUpdateBannerDismissed) {
+            banner.style.display = 'block';
+            if (bannerMsg) {
+              bannerMsg.textContent = `${data.commits_behind} new update(s) available on origin/main (${data.latest_commit}: ${data.latest_commit_msg || ''})`;
+            }
+          } else {
+            banner.style.display = 'none';
           }
         }
         if (upToDateBox) upToDateBox.style.display = 'none';
