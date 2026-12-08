@@ -20,7 +20,7 @@ echo ""
 
 echo -e "${COLOR_YELLOW}Choose authentication method:${COLOR_RESET}"
 echo "1) Web Browser login (GitHub CLI: gh auth login -w)"
-echo "2) GitHub Personal Access Token (PAT)"
+echo "2) GitHub Personal Access Token (stored by GitHub CLI)"
 echo "3) SSH Key (git@github.com:...)"
 echo ""
 read -rp "Option [1/2/3]: " AUTH_OPT
@@ -36,13 +36,24 @@ case "$AUTH_OPT" in
         echo -e "${COLOR_GREEN}Successfully pushed to GitHub!${COLOR_RESET}"
         ;;
     2)
+        if ! command -v gh >/dev/null 2>&1; then
+            echo "GitHub CLI (gh) is required for token login. Install it or choose another option."
+            exit 1
+        fi
         read -rp "Enter your GitHub username: " GH_USER
         read -rsp "Enter your GitHub Personal Access Token (with 'repo' scope): " GH_TOKEN
         echo ""
         read -rp "Enter repository name [fiestapanel]: " REPO_NAME
         REPO_NAME="${REPO_NAME:-fiestapanel}"
+        if ! printf '%s' "$GH_TOKEN" | gh auth login -h github.com --with-token; then
+            unset GH_TOKEN
+            echo "GitHub authentication failed."
+            exit 1
+        fi
+        unset GH_TOKEN
+        gh auth setup-git
         git remote remove origin 2>/dev/null || true
-        git remote add origin "https://${GH_USER}:${GH_TOKEN}@github.com/${GH_USER}/${REPO_NAME}.git"
+        git remote add origin "https://github.com/${GH_USER}/${REPO_NAME}.git"
         git push -u origin main
         echo -e "${COLOR_GREEN}Successfully pushed to https://github.com/${GH_USER}/${REPO_NAME}!${COLOR_RESET}"
         ;;
