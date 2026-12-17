@@ -30,6 +30,8 @@ from PIL import Image
 from functools import wraps
 from flask import Flask, request, jsonify, render_template, session, redirect, url_for, send_file, send_from_directory, Response, has_request_context, abort
 from addon_manager import AddonManager
+from server_policy import backend_identity, compatible_plugin, ping_versions, replacement_error
+from verified_backup import write_backup
 from cloud_backups import CloudBackupManager
 try:
     from website_news_manager import WebsiteNewsManager
@@ -1227,14 +1229,8 @@ def ping_mc():
     props = get_server_properties_dict()
     mc_port = get_server_port(25565)
 
-    def_ver = "Minecraft Server"
-    meta_file = os.path.join(SERVER_DIR, "installed_software.json")
-    if os.path.exists(meta_file):
-        try:
-            with open(meta_file, "r", encoding="utf-8") as mf:
-                def_ver = json.load(mf).get("label") or def_ver
-        except Exception:
-            pass
+    identity = backend_identity(SERVER_DIR)
+    def_ver = identity["label"]
 
     def_max_players = 20
     try:
@@ -1290,7 +1286,7 @@ def ping_mc():
         return {
             'online': True,
             'ping_ms': ms,
-            'version': info.get('version', {}).get('name', def_ver),
+            **ping_versions(identity, info.get("version", {}).get("name")),
             'players_online': info.get('players', {}).get('online', 0),
             'players_max': info.get('players', {}).get('max', def_max_players),
             'player_sample': [p.get('name') for p in info.get('players', {}).get('sample', []) if 'name' in p],
@@ -1617,6 +1613,9 @@ def get_cached_panel_commit():
 LATEST_PAPER_VERSION_CACHE = {"version": "1.21.4", "ts": 0}
 
 def get_latest_paper_version():
+    identity = backend_identity(SERVER_DIR)
+    if identity["protected"] or identity["version_lock"]:
+        return identity["version_lock"] or identity["version"]
     global LATEST_PAPER_VERSION_CACHE
     now = time.time()
     if now - LATEST_PAPER_VERSION_CACHE["ts"] < 300:
@@ -1645,6 +1644,10 @@ def get_latest_paper_version():
 @login_required
 def api_software_latest():
     sw = request.args.get("software", "paper").lower().strip()
+    identity = backend_identity(SERVER_DIR)
+    if identity["protected"] or identity["version_lock"]:
+        version = identity["version_lock"] or identity["version"]
+        return jsonify(success=True, software=sw, latest_version=version, display_label=f"Minecraft {version} (locked)")
     if sw == "neoforge":
         try:
             req = urllib.request.Request("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge", headers={"User-Agent": get_panel_user_agent(include_email=False)})
@@ -2298,28 +2301,17 @@ def api_player_inventory_clear():
     return jsonify({"success": success, "message": f"Executed: {cmd}"})
 
 def get_installed_mc_version():
-    meta_path = os.path.join(SERVER_DIR, "installed_software.json")
-    if os.path.exists(meta_path):
-        try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                v = data.get("version")
-                if v:
-                    return str(v).strip()
-        except Exception:
-            pass
-    jar_path = os.path.join(SERVER_DIR, "server.jar")
-    if os.path.exists(jar_path):
-        try:
-            with zipfile.ZipFile(jar_path, "r") as zf:
-                if "version.json" in zf.namelist():
-                    vdata = json.loads(zf.read("version.json"))
-                    v = vdata.get("id") or vdata.get("name")
-                    if v:
-                        return str(v).strip()
-        except Exception:
-            pass
-    return "1.21.1"
+    return backend_identity(SERVER_DIR)["version"] or "1.21.1"
+
+
+def plugin_target():
+    identity = backend_identity(SERVER_DIR)
+    # None blocks unverified releases during log rotation. An empty string
+    # retains the catalog for a new server without an installed JAR.
+    if identity["protected"] and not (identity["version"] or identity["version_lock"]):
+        return None
+    return identity["version"] or identity["version_lock"]
+
 
 _asset_sync_lock = threading.Lock()
 _asset_sync_started = False
@@ -3489,14 +3481,10 @@ def resolve_software_download(software, version, build="latest"):
 def api_software_info():
     jar_path = os.path.join(SERVER_DIR, "server.jar")
     bak_path = os.path.join(SERVER_DIR, "server.jar.bak")
-    meta_path = os.path.join(SERVER_DIR, "installed_software.json")
-
     has_jar = os.path.exists(jar_path)
     info = {
         "installed": has_jar,
-        "software": "Purpur" if has_jar else "None",
-        "version": "1.21.11" if has_jar else "Not installed",
-        "build": "Build #2568" if has_jar else "N/A",
+        "jar_name": "server.jar",
         "jar_size_mb": 0,
         "has_backup": os.path.exists(bak_path),
         "backup_size_mb": round(os.path.getsize(bak_path) / (1024*1024), 1) if os.path.exists(bak_path) else 0,
@@ -3509,27 +3497,9 @@ def api_software_info():
         info["jar_size_mb"] = round(os.path.getsize(jar_path) / (1024*1024), 1)
         info["installed_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(jar_path)))
 
-    if os.path.exists(meta_path):
-        try:
-            with open(meta_path) as f:
-                info.update(json.load(f))
-        except Exception:
-            pass
-    else:
-        try:
-            with zipfile.ZipFile(jar_path, "r") as zf:
-                if "version.json" in zf.namelist():
-                    vdata = json.loads(zf.read("version.json"))
-                    info["version"] = vdata.get("id", info["version"])
-        except Exception:
-            pass
-
-    try:
-        res = subprocess.run(["java", "-version"], capture_output=True, text=True, timeout=2)
-        java_out = res.stderr or res.stdout
-        info["java_version"] = java_out.splitlines()[0] if java_out else "OpenJDK 21"
-    except Exception:
-        pass
+    info.update(backend_identity(SERVER_DIR))
+    if not has_jar:
+        info.update(software="None", version="Not installed", build="N/A")
 
     return jsonify({"success": True, "info": info})
 
@@ -3537,6 +3507,12 @@ def api_software_info():
 @login_required
 def api_software_versions():
     sw = request.args.get("software", "purpur").lower().strip()
+    identity = backend_identity(SERVER_DIR)
+    lock = identity["version_lock"]
+    if identity["protected"] or lock:
+        error = replacement_error(identity, lock, sw)
+        return jsonify(success=True, versions=[] if error else [lock], software=sw,
+                       message=error or f"Minecraft locked to {lock}", version_lock=lock)
     versions = []
 
     try:
@@ -3646,6 +3622,10 @@ def api_software_install():
     version = data.get("version", "1.21.11").strip()
     build = data.get("build", "latest").strip()
 
+    error = replacement_error(backend_identity(SERVER_DIR), version, software)
+    if error:
+        return jsonify(success=False, message=error), 423
+
     try:
         download_url, filename, label = resolve_software_download(software, version, build)
     except Exception as e:
@@ -3666,7 +3646,13 @@ def api_software_install():
             if os.path.exists(tmp_path): os.remove(tmp_path)
             return jsonify({"success": False, "message": f"Downloaded jar too small ({dl_size} bytes), download aborted."}), 500
 
+        # An external deploy may have completed while the download was in flight.
+        error = replacement_error(backend_identity(SERVER_DIR), version, software)
+        if error:
+            os.remove(tmp_path)
+            return jsonify(success=False, message=error), 423
         had_server = os.path.exists(jar_path)
+        was_running = had_server and server_runner.is_running()
         if had_server:
             send_mc_command("save-all")
             send_mc_command(f"say [Server] Installing {label}, server restarting in a moment...")
@@ -3676,10 +3662,13 @@ def api_software_install():
             shutil.copy2(jar_path, bak_path)
 
         if data.get("clean_install"):
+            snapshot = os.path.join(get_backup_dir(), f"pre_reinstall_{time.time_ns()}.tar.gz")
             try:
-                create_backup("pre_reinstall_snapshot")
+                write_backup(SERVER_DIR, snapshot)
             except Exception:
-                pass
+                if was_running:
+                    server_runner.start()
+                raise
             mods_dir = os.path.join(SERVER_DIR, "mods")
             if os.path.exists(mods_dir):
                 shutil.rmtree(mods_dir, ignore_errors=True)
@@ -3813,6 +3802,10 @@ def api_software_rollback():
     curr_perms = session.get("permissions", [])
     if "all" not in curr_perms and "software" not in curr_perms and session.get("role") not in ("owner", "administrator"):
         return jsonify({"success": False, "message": "Permission denied: Software management required."}), 403
+
+    error = replacement_error(backend_identity(SERVER_DIR))
+    if error:
+        return jsonify(success=False, message=error), 423
 
     jar_path = os.path.join(SERVER_DIR, "server.jar")
     bak_path = os.path.join(SERVER_DIR, "server.jar.bak")
@@ -4427,20 +4420,14 @@ def api_events_ics():
 @app.route("/api/software/check-update", methods=["GET"])
 @login_required
 def api_software_check_update():
-    meta_path = os.path.join(SERVER_DIR, "installed_software.json")
-    cur_sw = "Purpur"
-    cur_ver = "1.21.11"
-    cur_build = "Build #2568"
-
-    if os.path.exists(meta_path):
-        try:
-            with open(meta_path) as f:
-                d = json.load(f)
-                cur_sw = d.get("software", cur_sw)
-                cur_ver = d.get("version", cur_ver)
-                cur_build = d.get("build", cur_build)
-        except Exception:
-            pass
+    identity = backend_identity(SERVER_DIR)
+    cur_sw = identity["software"]
+    cur_ver = identity["version"]
+    cur_build = identity["build"]
+    if identity["protected"] or identity["version_lock"] or not cur_ver:
+        return jsonify(success=True, has_update=False, current_software=cur_sw,
+                       current_version=cur_ver, current_build=cur_build, latest_version=cur_ver,
+                       protected=identity["protected"], version_lock=identity["version_lock"])
 
     latest_ver = cur_ver
     try:
@@ -4799,6 +4786,9 @@ def search_curseforge(query, class_id=6, loader=None, limit=15, source_name="cur
         "sortField": 2,  # TotalDownloads
         "sortOrder": "desc"
     }
+    target = plugin_target() if class_id == 5 else ""
+    if target:
+        params["gameVersion"] = target
     loader_map = {"forge": 1, "fabric": 4, "quilt": 5, "neoforge": 6}
     if loader and loader.lower() in loader_map:
         params["modLoaderType"] = loader_map[loader.lower()]
@@ -4822,6 +4812,10 @@ def search_curseforge(query, class_id=6, loader=None, limit=15, source_name="cur
     hits = []
     for item in data.get("data", []):
         latest_files = item.get("latestFiles", [])
+        if target:
+            latest_files = [f for f in latest_files if compatible_plugin(f, target)]
+            if not latest_files:
+                continue
         loaders = set()
         matched_file = None
         for f in latest_files:
@@ -4881,8 +4875,14 @@ def api_plugins_search():
     if not query:
         return jsonify({"hits": [], "total_hits": 0, "success": True})
 
+    target = plugin_target()
+    if target is None:
+        return jsonify(success=True, hits=[], total_hits=0, message="Cannot verify the backend Minecraft version.")
     try:
         if source == "spigotmc":
+            if target:
+                return jsonify(success=True, hits=[], total_hits=0, source=source,
+                               message=f"SpigotMC does not confirm Minecraft {target} compatibility. Try Modrinth.")
             hits = search_spigot(query, limit=limit)
             return jsonify({"success": True, "hits": hits, "total_hits": len(hits), "source": "spigotmc"})
         elif source == "bukkitdev":
@@ -4892,9 +4892,12 @@ def api_plugins_search():
             hits = search_curseforge(query, class_id=5, limit=limit, source_name="curseforge")
             return jsonify({"success": True, "hits": hits, "total_hits": len(hits), "source": "curseforge"})
         else:
+            facets = [["project_type:plugin"]]
+            if target:
+                facets.extend([[f"versions:{target}"], ["categories:paper", "categories:spigot", "categories:bukkit", "categories:purpur"]])
             params = {
                 "query": query,
-                "facets": '[["project_type:plugin"]]',
+                "facets": json.dumps(facets),
                 "limit": limit
             }
             url = "https://api.modrinth.com/v2/search?" + urllib.parse.urlencode(params)
@@ -4929,6 +4932,12 @@ def api_modrinth_project_versions():
         return jsonify({"success": False, "message": "Invalid project_id", "versions": []}), 400
     source = request.args.get("source", "modrinth").strip().lower()
 
+    is_plugin = request.path == "/api/plugins/project-versions" or request.args.get("kind") == "plugin"
+    target = plugin_target() if is_plugin else ""
+    if target is None:
+        return jsonify(success=True, versions=[], message="Cannot verify the backend Minecraft version.")
+    if target and source == "spigotmc":
+        return jsonify(success=True, versions=[], message=f"SpigotMC does not confirm compatibility with {target}.")
     if source in ["curseforge", "bukkitdev"]:
         try:
             url = f"https://api.curseforge.com/v1/mods/{project_id}/files?pageSize=25"
@@ -4942,6 +4951,8 @@ def api_modrinth_project_versions():
             raw_files = raw_data.get("data", [])
             versions = []
             for f in raw_files:
+                if not compatible_plugin(f, target):
+                    continue
                 dl_url = get_cf_download_url(f)
                 gvs = f.get("gameVersions", [])
                 loaders = [l for l in gvs if l.lower() in ["fabric", "forge", "neoforge", "quilt", "paper", "spigot", "purpur"]]
@@ -5011,6 +5022,9 @@ def api_modrinth_project_versions():
     loaders = request.args.get("loaders", "").strip()
     game_version = request.args.get("game_version", "").strip()
 
+    if target:
+        game_version = target
+        loaders = "paper,spigot,bukkit,purpur"
     params = {}
     if loaders and loaders != "all":
         loader_list = [l.strip().lower() for l in loaders.split(",") if l.strip()]
@@ -5028,6 +5042,8 @@ def api_modrinth_project_versions():
             raw_versions = json.loads(resp.read().decode())
         versions = []
         for v in raw_versions:
+            if not compatible_plugin(v, target):
+                continue
             files = []
             for f in v.get("files", []):
                 files.append({
@@ -5071,6 +5087,15 @@ def api_plugin_install_online():
     if not project_id and not direct_url:
         return jsonify({"success": False, "message": "Project ID or download URL required"}), 400
 
+    target = plugin_target()
+    if target is None:
+        return jsonify(success=False, message="Cannot verify the backend Minecraft version."), 422
+    if target:
+        if not project_id or source not in {"modrinth", "curseforge", "bukkitdev"}:
+            return jsonify(success=False, message=f"Cannot verify this release for Minecraft {target}. Use manual upload after checking compatibility."), 422
+        # Resolve through the provider, even when the browser supplied a cached URL.
+        direct_url = ""
+
     plugins_dir = os.path.join(SERVER_DIR, "plugins")
     os.makedirs(plugins_dir, exist_ok=True)
 
@@ -5109,6 +5134,8 @@ def api_plugin_install_online():
                     })
                     with urllib.request.urlopen(req_f, timeout=8) as resp:
                         f_info = json.loads(resp.read().decode()).get("data", {})
+                    if not compatible_plugin(f_info, target):
+                        return jsonify(success=False, message=f"Release not verified for {target}."), 422
                     download_url = get_cf_download_url(f_info)
                     filename = f_info.get("fileName")
                 if not download_url:
@@ -5120,7 +5147,7 @@ def api_plugin_install_online():
                     })
                     with urllib.request.urlopen(req_files, timeout=8) as resp:
                         files_list = json.loads(resp.read().decode()).get("data", [])
-                    target_f = next((f for f in files_list if f.get("fileName", "").endswith(".jar")), None)
+                    target_f = next((f for f in files_list if compatible_plugin(f, target) and f.get("fileName", "").endswith(".jar")), None)
                     if target_f:
                         download_url = get_cf_download_url(target_f)
                         filename = target_f.get("fileName")
@@ -5130,6 +5157,8 @@ def api_plugin_install_online():
                     req_v = urllib.request.Request(url_v, headers={"User-Agent": get_panel_user_agent()})
                     with urllib.request.urlopen(req_v, timeout=8) as resp:
                         v_info = json.loads(resp.read().decode())
+                    if not compatible_plugin(v_info, target):
+                        return jsonify(success=False, message=f"Release not verified for {target}."), 422
                     files = v_info.get("files", [])
                     target_f = next((f for f in files if f.get("primary") and f.get("filename", "").endswith(".jar")), None)
                     if not target_f:
@@ -5140,7 +5169,10 @@ def api_plugin_install_online():
 
                 if not download_url:
                     loaders = '["paper","spigot","purpur","bukkit"]'
-                    url = f"https://api.modrinth.com/v2/project/{project_id}/version?" + urllib.parse.urlencode({"loaders": loaders})
+                    params = {"loaders": loaders}
+                    if target:
+                        params["game_versions"] = json.dumps([target])
+                    url = f"https://api.modrinth.com/v2/project/{project_id}/version?" + urllib.parse.urlencode(params)
                     req = urllib.request.Request(url, headers={"User-Agent": get_panel_user_agent()})
 
                     versions = []
@@ -5150,7 +5182,7 @@ def api_plugin_install_online():
                     except Exception:
                         pass
 
-                    if not versions:
+                    if not versions and not target:
                         url_all = f"https://api.modrinth.com/v2/project/{project_id}/version"
                         req_all = urllib.request.Request(url_all, headers={"User-Agent": get_panel_user_agent()})
                         with urllib.request.urlopen(req_all, timeout=8) as resp:
@@ -5161,6 +5193,8 @@ def api_plugin_install_online():
 
                     target_file = None
                     for v in versions:
+                        if not compatible_plugin(v, target):
+                            continue
                         files = v.get("files", [])
                         for f in files:
                             if f.get("primary", False) and f.get("filename", "").endswith(".jar"):
@@ -5242,14 +5276,7 @@ def api_plugin_install_online():
 
 # ── Addons & Mods Management (Cross-Platform Fabric / Forge / Bukkit Support) ──
 def detect_addon_context():
-    meta_path = os.path.join(SERVER_DIR, "installed_software.json")
-    software = "Unknown"
-    if os.path.isfile(meta_path):
-        try:
-            with open(meta_path) as f:
-                software = json.load(f).get("software", "Unknown")
-        except Exception:
-            pass
+    software = backend_identity(SERVER_DIR)["software"]
 
     plugins_dir = os.path.join(SERVER_DIR, "plugins")
     mods_dir = os.path.join(SERVER_DIR, "mods")
@@ -5853,6 +5880,10 @@ def api_modpacks_install():
     if "all" not in curr_perms and "software" not in curr_perms and "filemanager" not in curr_perms and session.get("role") not in ("owner", "administrator"):
         return jsonify({"success": False, "message": "Permission denied: Software or File manager permission required."}), 403
 
+    error = replacement_error(backend_identity(SERVER_DIR))
+    if error:
+        return jsonify(success=False, message=error), 423
+
     file_obj = request.files.get("file")
     data = (request.form.to_dict() if request.form else None) or request.get_json(silent=True) or {}
 
@@ -5874,17 +5905,12 @@ def api_modpacks_install():
     # Optional backup
     if create_backup:
         try:
-            b_dir = get_backup_dir()
-            b_name = f"pre_modpack_backup_{int(time.time())}.tar.gz"
-            b_path = os.path.join(b_dir, b_name)
-            with tarfile.open(b_path, "w:gz") as tar:
-                for item in os.listdir(SERVER_DIR):
-                    if item.endswith((".tar.gz", ".zip")) or item == "backups":
-                        continue
-                    full_p = os.path.join(SERVER_DIR, item)
-                    tar.add(full_p, arcname=item)
-        except Exception:
-            pass
+            snapshot = os.path.join(get_backup_dir(), f"pre_modpack_backup_{time.time_ns()}.tar.gz")
+            write_backup(SERVER_DIR, snapshot)
+        except Exception as exc:
+            if was_running:
+                server_runner.start()
+            return jsonify(success=False, message=f"Backup failed. Modpack installation cancelled: {exc}"), 500
 
     temp_mrpack = os.path.join(SERVER_DIR, f"modpack_{int(time.time())}.mrpack")
     try:
@@ -6694,7 +6720,45 @@ def api_get_backups():
                     except Exception:
                         pass
     files.sort(key=lambda x: x['mtime'], reverse=True)
-    return jsonify({"backups": files, "total": len(files)})
+    return jsonify({"backups": files, "total": len(files), "local_status": _local_backup_status})
+
+
+_local_backup_status = {"running": False, "message": ""}
+
+def create_panel_backup(target):
+    global _local_backup_status
+
+    def prepare():
+        global _local_backup_status
+        _local_backup_status = {"running": True, "message": "Preparing and verifying the local archive…"}
+        if not server_runner.is_running():
+            return
+        log_path = os.path.join(SERVER_DIR, "logs", "latest.log")
+        with open(log_path, "rb") as log:
+            log.seek(0, os.SEEK_END)
+            sent, message = send_mc_command("save-all flush")
+            if not sent:
+                raise RuntimeError(f"Unable to request world flush: {message}")
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                for line in log.readlines(65536):
+                    if re.search(rb"\[Server thread/INFO\](?: \[[^]]+\])?: Saved the game\s*$", line):
+                        return
+                time.sleep(0.25)
+            raise RuntimeError("World save was not confirmed within 60 seconds")
+
+    try:
+        write_backup(SERVER_DIR, target, prepare)
+    except BlockingIOError:
+        raise
+    except Exception as exc:
+        _local_backup_status = {"running": False, "message": f"Local backup failed: {exc}"}
+        raise
+    _local_backup_status = {"running": False, "message": f"Verified archive: {os.path.basename(target)}"}
+    config = cloud_backup_mgr.load_config()
+    if config.get("enabled") and config.get("auto_sync", True):
+        cloud_backup_mgr.start_async_upload(target)
+
 
 @app.route("/api/backup/create", methods=["POST"])
 @login_required
@@ -6709,25 +6773,10 @@ def api_create_backup():
         os.makedirs(backup_dir, exist_ok=True)
         svc_prefix = (SERVICE_NAME or "server").lower().replace(" ", "-")
         target_tar = os.path.join(backup_dir, f"{svc_prefix}_backup_{ts}.tar.gz")
-        send_mc_command("save-all")
-        time.sleep(2)
         try:
-            def exclude_backups(tarinfo):
-                if tarinfo.name.endswith((".tar.gz", ".tar.zst", ".zip", ".tar.bz2", ".tar.xz")):
-                    return None
-                parts = tarinfo.name.split("/")
-                if "backups" in parts or ".fiesta_server.pid" in parts:
-                    return None
-                return tarinfo
-
-            with tarfile.open(target_tar, "w:gz") as tar:
-                tar.add(SERVER_DIR, arcname=os.path.basename(SERVER_DIR), filter=exclude_backups)
-            # Trigger cloud sync if enabled
-            c_cfg = cloud_backup_mgr.load_config()
-            if c_cfg.get("enabled") and c_cfg.get("auto_sync", True):
-                cloud_backup_mgr.start_async_upload(target_tar)
+            create_panel_backup(target_tar)
         except Exception as err:
-            print("Backup creation error:", err)
+            app.logger.error("Backup creation error: %s", err)
 
     threading.Thread(target=backup_task, daemon=True).start()
     return jsonify({"success": True, "message": "Background backup archive initiated! Check Backups list shortly."})
@@ -8470,23 +8519,8 @@ def _automated_tasks_worker():
                     os.makedirs(backup_dir, exist_ok=True)
                     svc_prefix = (SERVICE_NAME or "server").lower().replace(" ", "-")
                     target_tar = os.path.join(backup_dir, f"{svc_prefix}_auto_backup_{now.strftime('%Y%m%d_%H%M%S')}.tar.gz")
-                    send_mc_command("save-all")
-                    time.sleep(2)
                     try:
-                        def exclude_backups(tarinfo):
-                            if tarinfo.name.endswith((".tar.gz", ".tar.zst", ".zip", ".tar.bz2", ".tar.xz")):
-                                return None
-                            parts = tarinfo.name.split("/")
-                            if "backups" in parts or ".fiesta_server.pid" in parts:
-                                return None
-                            return tarinfo
-
-                        with tarfile.open(target_tar, "w:gz") as tar:
-                            tar.add(SERVER_DIR, arcname=os.path.basename(SERVER_DIR), filter=exclude_backups)
-                        # Auto-sync to cloud if configured
-                        c_cfg = cloud_backup_mgr.load_config()
-                        if c_cfg.get("enabled") and c_cfg.get("auto_sync", True):
-                            cloud_backup_mgr.start_async_upload(target_tar)
+                        create_panel_backup(target_tar)
                     except Exception as err:
                         app.logger.error(f"Automated daily backup error: {err}")
 

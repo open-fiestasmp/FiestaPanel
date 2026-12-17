@@ -169,6 +169,7 @@ mkdir -p "$TARGET_INSTALL_DIR"
 
 if [ -n "$SOURCE_DIR" ] && [ -f "$SOURCE_DIR/app.py" ]; then
     cp -r "$SOURCE_DIR/app.py" "$TARGET_INSTALL_DIR/"
+    cp "$SOURCE_DIR/server_policy.py" "$SOURCE_DIR/verified_backup.py" "$SOURCE_DIR/cloud_backups.py" "$TARGET_INSTALL_DIR/"
     cp -r "$SOURCE_DIR/templates" "$TARGET_INSTALL_DIR/"
     cp -r "$SOURCE_DIR/static" "$TARGET_INSTALL_DIR/" 2>/dev/null || mkdir -p "$TARGET_INSTALL_DIR/static"
     cp -r "$SOURCE_DIR/items_textures.json" "$TARGET_INSTALL_DIR/" 2>/dev/null || true

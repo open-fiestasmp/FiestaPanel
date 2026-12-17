@@ -7323,6 +7323,14 @@
               <td class="val-col" id="diag-ping-rtt">--</td>
             </tr>
             <tr>
+              <td class="label-col">Backend version:</td>
+              <td class="val-col" id="diag-backend-version">--</td>
+            </tr>
+            <tr>
+              <td class="label-col">Proxy protocol range:</td>
+              <td class="val-col" id="diag-proxy-version">--</td>
+            </tr>
+            <tr>
               <td class="label-col">Broadcast MOTD:</td>
               <td class="val-col" id="diag-ping-motd">--</td>
             </tr>
@@ -7348,8 +7356,9 @@
             <tr>
               <td class="label-col">Currently Running:</td>
               <td class="val-col">
-                <span id="sw-cur-badge" class="badge-status online" style="font-size: 11px; padding: 2px 8px;">Purpur 1.21.11</span>
-                <span id="sw-cur-build" style="font-weight: bold; margin-left: 6px; color: var(--text-bold);">Build #2568</span>
+                <span id="sw-cur-badge" class="badge-status online" style="font-size: 11px; padding: 2px 8px;">Detecting…</span>
+                <span id="sw-cur-build" style="font-weight: bold; margin-left: 6px; color: var(--text-bold);"></span>
+                <span id="sw-protection" class="inline-hint"></span>
                 <button class="btn-satin-green" id="btn-sw-quick-update" style="height: 22px; font-size: 10px; margin-left: 10px;" onclick="quickUpdateLatestBuild()">[ One-Click Update ]</button>
               </td>
             </tr>
@@ -7902,7 +7911,7 @@
                 </label>
               </div>
               <p class="inline-hint" style="margin-bottom: 10px;">
-                Generates a clean timestamped ZIP snapshot archive of all world data and stores it in the configured backups directory automatically.
+                Creates a timestamped tar.gz archive and checks that it can be read before publishing it. Files may change while the server is running.
               </p>
               <div style="display: flex; gap: 8px; align-items: center;">
                 <span style="font-weight: bold; font-size: 11px;">Time (24h):</span>
@@ -7980,6 +7989,7 @@
           </div>
 
           <div class="section-sub-header">Local System Snapshots &amp; Archives</div>
+          <p id="local-backup-status" role="status" class="help-text"></p>
           <table class="data-grid-table">
             <thead>
               <tr>
@@ -9921,7 +9931,7 @@ def on_action(ctx, action_name, payload):
         title: 'Backup & Restore Help',
         body: `
           <div class="help-sub">Disaster Recovery</div>
-          <p class="help-text">Lists existing full-system archives. The manual backup trigger creates a timestamped <code>tar.gz</code> archive containing world and plugin states.</p>
+          <p class="help-text">Lists existing full-system archives. Manual backups are checked for archive errors before publication. For a consistent restore point, back up while the server is stopped.</p>
         `
       },
       'sys-reboot': {
@@ -12891,7 +12901,7 @@ def on_action(ctx, action_name, payload):
         const res = await fetch(endpoint);
         const d = await res.json();
         if (!d.success || !d.hits || !d.hits.length) {
-          statusEl.textContent = `No ${typeLabel} found matching "${q}" on ${srcDisplay}.`;
+          statusEl.textContent = d.message || `No ${typeLabel} found matching "${q}" on ${srcDisplay}.`;
           tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-sub);">No compatible ${typeLabel} found on ${srcDisplay}. Try another keyword or switch source.</td></tr>`;
           return;
         }
@@ -13105,11 +13115,11 @@ def on_action(ctx, action_name, payload):
       if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--text-sub); padding:20px;">Fetching release versions from ${srcDisplay}...</td></tr>`;
 
       try {
-        const res = await fetch(`/api/modrinth/versions?project_id=${encodeURIComponent(projectId)}&source=${encodeURIComponent(source)}`);
+        const res = await fetch(`/api/modrinth/versions?kind=${isMods || isModpack ? 'mod' : 'plugin'}&project_id=${encodeURIComponent(projectId)}&source=${encodeURIComponent(source)}`);
         const d = await res.json();
         if (!d.success || !d.versions || !d.versions.length) {
-          if (statusEl) statusEl.textContent = 'No published releases found.';
-          if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-sub); padding:20px;">No public release versions available for this package.</td></tr>';
+          if (statusEl) statusEl.textContent = d.message || 'No matching releases found.';
+          if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-sub); padding:20px;">No matching release versions available for this package.</td></tr>';
           return;
         }
 
@@ -14912,7 +14922,7 @@ def on_action(ctx, action_name, payload):
     async function triggerFmSnapshotBackup() {
       showBannerAlert('Triggering on-demand snapshot backup to backup system...');
       try {
-        const res = await fetch('/api/backup', { method: 'POST' });
+        const res = await fetch('/api/backup/create', { method: 'POST' });
         const d = await res.json();
         showBannerAlert(d.message, !d.success);
         loadFileManager(currentFmPath);
@@ -15490,11 +15500,15 @@ def on_action(ctx, action_name, payload):
       }
     }
 
+    let localBackupPoll;
     async function loadBackups() {
       try {
         const res = await fetch('/api/backups');
         if (!res.ok) return;
         const d = await res.json();
+        clearTimeout(localBackupPoll);
+        document.getElementById('local-backup-status').textContent = d.local_status?.message || '';
+        if (d.local_status?.running) localBackupPoll = setTimeout(loadBackups, 10000);
         const tbody = document.getElementById('backups-table-body');
         if (!d.backups.length) {
           tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-sub);">No backups found.</td></tr>';
@@ -15536,6 +15550,8 @@ def on_action(ctx, action_name, payload):
       try {
         const res = await fetch('/api/status');
         const d = await res.json();
+        document.getElementById('diag-backend-version').textContent = d.mc_ping?.version || 'Unknown';
+        document.getElementById('diag-proxy-version').textContent = d.mc_ping?.proxy_version || 'No proxy reported';
         if (d.mc_port && document.getElementById('diag-ping-target')) {
           document.getElementById('diag-ping-target').textContent = `127.0.0.1:${d.mc_port}`;
         }
@@ -15941,10 +15957,18 @@ def on_action(ctx, action_name, payload):
         const d = await res.json();
         if (!d.success) return;
         currentSoftwareInfo = d.info;
+        const locked = d.info.version_lock;
+        document.getElementById('sw-protection').textContent = [
+          d.info.protected ? 'Protected JAR · managed outside FiestaPanel' : '',
+          locked ? `Minecraft locked to ${locked}` : ''
+        ].filter(Boolean).join(' · ');
+        document.getElementById('btn-sw-quick-update').disabled = d.info.protected || !!(locked && locked !== d.info.version);
+        document.getElementById('btn-sw-rollback').disabled = d.info.protected || !!locked;
+        document.getElementById('btn-install-software').disabled = d.info.protected;
         if (d.info.version) window.installedMcVersion = d.info.version;
 
         const swName = d.info.software || 'Purpur';
-        const swVer = d.info.version || '1.21.11';
+        const swVer = d.info.version || 'Unknown';
         document.getElementById('sw-cur-badge').textContent = `${swName} ${swVer}`;
         document.getElementById('sw-cur-build').textContent = d.info.build || '';
         document.getElementById('sw-cur-jar').textContent = d.info.jar_name || 'server.jar';
@@ -16037,14 +16061,17 @@ def on_action(ctx, action_name, payload):
             }
             select.appendChild(opt);
           });
-          hint.textContent = `(${d.versions.length} versions available online)`;
+          hint.textContent = d.message || `(${d.versions.length} versions available online)`;
+          document.getElementById('btn-install-software').disabled = !!currentSoftwareInfo?.protected;
         } else {
-          select.innerHTML = '<option value="1.21.4">Minecraft 1.21.4 (Latest)</option><option value="1.21.3">Minecraft 1.21.3</option><option value="1.21.1">Minecraft 1.21.1</option><option value="1.20.4">Minecraft 1.20.4</option><option value="1.19.4">Minecraft 1.19.4</option><option value="1.16.5">Minecraft 1.16.5</option>';
-          hint.textContent = '(Default releases available)';
+          select.replaceChildren(new Option('Unavailable', ''));
+          hint.textContent = d.message || 'No releases available.';
+          document.getElementById('btn-install-software').disabled = true;
         }
       } catch (e) {
-        select.innerHTML = '<option value="1.21.4">Minecraft 1.21.4 (Latest)</option><option value="1.21.1">Minecraft 1.21.1</option><option value="1.20.4">Minecraft 1.20.4</option><option value="1.19.4">Minecraft 1.19.4</option><option value="1.16.5">Minecraft 1.16.5</option>';
-        hint.textContent = '(Offline fallback versions)';
+        select.replaceChildren(new Option('Unavailable', ''));
+        hint.textContent = 'Could not check available releases.';
+        document.getElementById('btn-install-software').disabled = true;
       }
       onSoftwareVersionChanged();
     }
@@ -16081,7 +16108,9 @@ def on_action(ctx, action_name, payload):
         const res = await fetch('/api/software/info');
         const d = await res.json();
         if (d.success) {
-          const sw = d.info.software || 'Purpur';
+          if (d.info.protected) return showBannerAlert('Protected server build. Upstream replacements are disabled.');
+          if (d.info.version_lock) return showBannerAlert(`Minecraft is locked to ${d.info.version_lock}.`);
+          const sw = d.info.software || 'Unknown';
           const ver = d.info.version || '1.21.11';
           const vRes = await fetch(`/api/software/versions?software=${encodeURIComponent(sw.toLowerCase())}`);
           const vData = await vRes.json();

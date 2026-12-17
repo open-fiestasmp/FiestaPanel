@@ -212,3 +212,43 @@ fiestapanel version       # FiestaPanel Software Suite v2.2.0
 
 This project is licensed under the [MIT License](LICENSE).  
 Copyright (c) 2026 FiestaPanel Contributors & Fiesta Team.
+
+## Custom server builds and version locks
+
+FiestaPanel reads the Paper, Purpur or Folia startup line in the first 64 KiB of
+`logs/latest.log` when the log is at least as recent as `server.jar`. That
+identity takes precedence over `installed_software.json`. The panel leaves
+both files alone during detection. Diagnostics show a Velocity protocol range
+separately when the queried endpoint reports one.
+
+Development builds marked `DEV`, `HEAD` or `CUSTOM` are automatically protected
+and pinned to their detected Minecraft version. If the JAR has no installation
+metadata or is newer than it and there is no current startup record, the panel
+blocks replacement until it can identify the build. For durable protection
+across log rotation, set these variables in the **panel's** environment.
+
+| Setting | Effect |
+| --- | --- |
+| `FIESTA_MC_VERSION_LOCK=1.21.11` | Limit supported software installs to this exact Minecraft version and suppress cross-version prompts. Block rollback and modpack imports whose versions cannot be verified. |
+| `FIESTA_PROTECT_SERVER_JAR=1` | Block the software installer, one-click updates, rollback and modpack imports, including same-version replacements. |
+
+These settings govern panel workflows. They do not change filesystem permissions,
+lock out external deployment tools or prevent deliberate file-manager edits.
+For a known backend version, online plugin installs require provider metadata
+for that exact version. SpigotMC releases without version evidence require manual
+review and upload. Provider tags cannot guarantee compatibility with custom code.
+
+Manual and daily backups request a world flush when online and wait up to 60
+seconds for a new `Saved the game` message in the server log. A missing log,
+unsupported console or unconfirmed save aborts the backup. The panel checks
+the tar and gzip streams before publishing the archive or starting automatic
+cloud upload. A running world can change during the copy. For a consistent
+restore point, use an offline backup and test recovery in a separate directory.
+Read-back verification uses additional disk I/O and does not start a server.
+
+### Tests
+
+Install `requirements-test.txt` in a virtual environment and run
+`python -m pytest -q` from a separate checkout. Pytest creates disposable
+panel data, a test account and temporary server and backup directories.
+The private publisher template test is skipped on public checkouts.

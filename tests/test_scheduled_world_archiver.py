@@ -87,7 +87,9 @@ class ScheduledWorldArchiverTests(unittest.TestCase):
     def test_init_addon_starts_scheduler(self):
         ctx = MagicMock()
         ctx.manager = MagicMock()
-        ctx.manager.server_dir = "/home/ubuntu/fiesta"
+        server = tempfile.TemporaryDirectory()
+        self.addCleanup(server.cleanup)
+        ctx.manager.server_dir = server.name
         self.swa_mod.init_addon(ctx)
         self.assertTrue(self.swa_mod._SCHEDULER_RUNNING)
 
@@ -168,7 +170,9 @@ class ScheduledWorldArchiverTests(unittest.TestCase):
             shutil.rmtree(temp_dir, ignore_errors=True)
 
     def test_addon_manager_discovery_and_render(self):
-        mgr = AddonManager("/home/ubuntu/fiesta-portal/data", "/home/ubuntu/fiesta-portal", None, None, None, "/home/ubuntu/fiesta")
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        mgr = AddonManager(data.name, str(ROOT), None, None, None, data.name)
         mgr.scan_addons()
         self.assertIn("scheduled_world_archiver", mgr.installed_addons)
 

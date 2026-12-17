@@ -196,7 +196,13 @@ class TestAddonExistsAndSoftwareGrid(unittest.TestCase):
             # New jar should exist
             self.assertTrue(os.path.exists(os.path.join(mods_dir, "fabric-api-0.92.0+1.20.1.jar")))
 
-    def test_folia_versions_and_download_support(self):
+    @patch("urllib.request.urlopen")
+    def test_folia_versions_and_download_support(self, fetch):
+        fetch.side_effect = [io.BytesIO(json.dumps(value).encode()) for value in [
+            {"versions": {"1.21": ["1.21.4"]}},
+            {"builds": [123]},
+            {"downloads": {"server:default": {"url": "https://example.org/folia.jar"}}},
+        ]]
         # 1. api_software_versions endpoint for folia
         resp = self._get("/api/software/versions?software=folia")
         self.assertEqual(resp.status_code, 200)
@@ -215,9 +221,7 @@ class TestAddonExistsAndSoftwareGrid(unittest.TestCase):
 
     def test_software_grid_symmetry_and_equal_rows(self):
         # Verify dashboard template markup and styles
-        tpl_path = os.path.join(os.path.dirname(self.orig_server_dir), "templates", "dashboard.html")
-        if not os.path.exists(tpl_path):
-            tpl_path = os.path.join("/home/ubuntu/fiesta-portal", "templates", "dashboard.html")
+        tpl_path = os.path.join(portal_app.BASE_DIR, "templates", "dashboard.html")
         with open(tpl_path, "r", encoding="utf-8") as f:
             content = f.read()
 
@@ -362,8 +366,10 @@ class TestAddonExistsAndSoftwareGrid(unittest.TestCase):
         self.assertIn('html[data-darkreader-scheme="dark"] .software-card:hover', content)
         self.assertIn('html[data-darkreader-scheme="dark"] .software-card.active', content)
 
-        # 15. Admin addon publisher template Dark Reader compatibility
+    def test_optional_admin_publisher_theme(self):
         pub_path = os.path.join(portal_app.BASE_DIR, "templates", "admin_addon_publisher.html")
+        if not os.path.isfile(pub_path):
+            self.skipTest("Private publisher template is absent from public builds")
         with open(pub_path, "r", encoding="utf-8") as f_pub:
             pub_content = f_pub.read()
         self.assertIn('html[data-darkreader-scheme="dark"] .studio-container', pub_content)

@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import unittest
 import json
 import urllib.parse
@@ -70,7 +71,9 @@ class NeoForgeAndModsTests(unittest.TestCase):
         self.assertIn('latest_version', data)
         self.assertIn('NeoForge', data.get('display_label', ''))
 
-    def test_mods_search_with_neoforge_loader(self):
+    @patch("urllib.request.urlopen")
+    def test_mods_search_with_neoforge_loader(self, fetch):
+        fetch.return_value.__enter__.return_value.read.return_value = b'{"hits":[{"categories":["neoforge"]}]}'
         user = portal_app.load_users().get('admin', {})
         with self.client.session_transaction() as sess:
             sess['logged_in'] = True

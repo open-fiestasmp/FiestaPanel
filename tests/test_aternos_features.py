@@ -290,7 +290,9 @@ class AternosFeaturesTests(unittest.TestCase):
         res_invalid = self.client.get("/api/modrinth/versions?project_id=../illegal!")
         self.assertEqual(res_invalid.status_code, 400)
 
-    def test_modpacks_endpoints_validation(self):
+    @patch("urllib.request.urlopen")
+    def test_modpacks_endpoints_validation(self, fetch):
+        fetch.return_value.__enter__.return_value.read.return_value = b'{"hits":[]}'
         # Empty search
         res_s = self.client.get("/api/modpacks/search?limit=abc")
         self.assertEqual(res_s.status_code, 200)
