@@ -39,6 +39,8 @@ except ImportError:
     WebsiteNewsManager = None
 import autostart
 
+PANEL_PASSIVE_STARTUP = os.environ.get("FIESTA_PANEL_PASSIVE_STARTUP", "").lower() in ("1", "true", "yes")
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("FIESTA_DATA_DIR") or os.environ.get("GATEWAY_DATA_DIR") or BASE_DIR
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -1418,7 +1420,11 @@ addon_manager = AddonManager(DATA_DIR, BASE_DIR, app, send_mc_command, ping_mc, 
 OFFICIAL_REPO_FILE = os.path.join(BASE_DIR, "addons", "repo", "repository.json")
 addon_manager.repo_file = OFFICIAL_REPO_FILE
 try:
-    addon_manager.initialize()
+    if PANEL_PASSIVE_STARTUP:
+        addon_manager.load_repository()
+        addon_manager.scan_addons()
+    else:
+        addon_manager.initialize()
 except Exception as e:
     app.logger.warning(f"Error during addon_manager initialization: {e}")
 
@@ -1495,7 +1501,8 @@ def _server_state_monitor_loop():
         except Exception:
             pass
 
-threading.Thread(target=_server_state_monitor_loop, daemon=True).start()
+if not PANEL_PASSIVE_STARTUP:
+    threading.Thread(target=_server_state_monitor_loop, daemon=True).start()
 
 @app.route("/login", methods=["GET", "POST"])
 def login_page():
@@ -4260,7 +4267,8 @@ def _events_scheduler_loop():
         except Exception:
             pass
 
-threading.Thread(target=_events_scheduler_loop, daemon=True).start()
+if not PANEL_PASSIVE_STARTUP:
+    threading.Thread(target=_events_scheduler_loop, daemon=True).start()
 
 def is_admin_for_events():
     return session.get("role") in ("owner", "administrator") or "all" in session.get("permissions", []) or "events" in session.get("permissions", [])
@@ -8558,7 +8566,8 @@ def _automated_tasks_worker():
         except Exception:
             pass
 
-threading.Thread(target=_automated_tasks_worker, daemon=True).start()
+if not PANEL_PASSIVE_STARTUP:
+    threading.Thread(target=_automated_tasks_worker, daemon=True).start()
 
 @app.route("/api/tasks", methods=["GET", "POST"])
 @login_required
